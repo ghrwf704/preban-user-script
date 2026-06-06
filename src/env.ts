@@ -11,6 +11,8 @@ const GasEnvSchema = v.object({
 	VITE_GAS_URL: NonEmptyString("GAS_URL"),
 	VITE_TERMINAL_EID: NonEmptyString("TERMINAL_EID"),
 	VITE_TERMINAL_EID_LIST: v.optional(v.string()),
+	VITE_ITEM_NO: v.optional(v.string()),
+	/** @deprecated VITE_ITEM_NO を推奨 */
 	VITE_ITEM_URL: v.optional(v.string()),
 	VITE_PREBAN_TASK: v.optional(
 		v.picklist(["lottery", "profile", "mixed"]),

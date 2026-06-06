@@ -2,6 +2,7 @@ import { controlPanel } from "../../utils/control-panel";
 import { humanScroll } from "../../utils/dom";
 import { randomInt, waitRandom } from "../../utils/time";
 import { getPrebanAccount } from "../gas-backend";
+import { isConfirmLotteryPath } from "../helpers";
 import type { PrebanContext } from "../main";
 import {
 	clickConfirmButton,
@@ -10,6 +11,10 @@ import {
 } from "../utils/page-actions";
 
 export async function handlePrebanCampaign(ctx: PrebanContext): Promise<void> {
+	if (isConfirmLotteryPath(window.location.pathname)) {
+		controlPanel.warn("応募確認画面を campaign として誤検知したためスキップ");
+		return;
+	}
 	const account = await getPrebanAccount();
 	if (
 		account &&

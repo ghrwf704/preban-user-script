@@ -1,6 +1,5 @@
 import { controlPanel } from "../../utils/control-panel";
-import { humanScroll } from "../../utils/dom";
-import { randomInt, waitRandom } from "../../utils/time";
+import { waitRandom } from "../../utils/time";
 import { getPrebanAccount } from "../gas-backend";
 import type { PrebanContext } from "../main";
 import {
@@ -11,21 +10,23 @@ import {
 	hasCaptchaImage,
 	hasCardEntryForm,
 	reportPageStatusIfNeeded,
+	scrollToRegisterButton,
 } from "../utils/page-actions";
 
 export async function handlePrebanConfirm(ctx: PrebanContext): Promise<void> {
+	controlPanel.info(`応募内容確認: ${window.location.pathname}`);
+	await scrollToRegisterButton();
+	await waitRandom();
+
 	const account = await getPrebanAccount();
 	if (!account) {
 		controlPanel.warn("アカウント情報がないため確認画面を処理できません");
 		return;
 	}
 	if (await reportPageStatusIfNeeded(ctx.env, ctx.backend, account.email)) {
+		controlPanel.warn("ページ文言検知のため確認画面処理を中断");
 		return;
 	}
-
-	controlPanel.info("応募内容確認");
-	await humanScroll(window, randomInt(200, 500));
-	await waitRandom();
 
 	if (hasCardEntryForm()) {
 		controlPanel.info("クレカ入力欄を検出しました");

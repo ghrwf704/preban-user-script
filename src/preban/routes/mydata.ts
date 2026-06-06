@@ -8,13 +8,18 @@ import {
 	handlePrebanStatus,
 	navigateToItemUrl,
 	navigateToLogout,
+	resolveItemUrl,
 } from "../helpers";
+import { isLotteryBatchActive } from "../lottery-batch";
 import type { PrebanContext } from "../main";
 import {
 	isProfileFetchBatchActive,
 	stopProfileFetchBatch,
 } from "../profile-fetch-batch";
-import { consumePendingProfileSync } from "../profile-sync";
+import {
+	clearPendingProfileSync,
+	consumePendingProfileSync,
+} from "../profile-sync";
 import { isLotteryTask } from "../task-mode";
 import {
 	dumpMydataStructure,
@@ -124,6 +129,17 @@ export async function handlePrebanMydata(ctx: PrebanContext): Promise<void> {
 		await waitRandom(600, 1000);
 	}
 
+	const lotteryBatchActive = await isLotteryBatchActive();
+	if (lotteryBatchActive || isLotteryTask(ctx.env)) {
+		await clearPendingProfileSync();
+		const itemUrl = resolveItemUrl(ctx.env);
+		if (itemUrl) {
+			controlPanel.info("抽選中のため登録情報取得をスキップ");
+			await navigateToItemUrl(itemUrl);
+		}
+		return;
+	}
+
 	const batchActiveEarly = await isProfileFetchBatchActive();
 	let account = await getPrebanAccount();
 	if (!account) {
@@ -169,9 +185,7 @@ export async function handlePrebanMydata(ctx: PrebanContext): Promise<void> {
 			await navigateToLogout();
 			return;
 		}
-		if (isLotteryTask(ctx.env) && ctx.env.VITE_ITEM_URL) {
-			await navigateToItemUrl(ctx.env.VITE_ITEM_URL);
-		}
+		controlPanel.success(`登録情報を同期しました: ${account.email}`);
 		return;
 	}
 

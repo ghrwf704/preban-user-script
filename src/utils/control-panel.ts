@@ -6,6 +6,7 @@ export type ControlPanelInitOptions = {
 	prebanTask?: string;
 	scriptVersion?: string;
 	onProfileFetch?: () => void | Promise<void>;
+	onLotteryStart?: () => void | Promise<void>;
 };
 
 interface LogEntry {
@@ -15,8 +16,10 @@ interface LogEntry {
 }
 
 const MAX_LOGS = 50;
+const PANEL_WRAPPER_ID = "preban-control-panel";
 const POSITION_KEY = "userscript-logger-position";
 const ENABLED_KEY = "userscript-logger-enabled";
+const LOGS_KEY = "userscript-logger-logs";
 const LAST_LOG_KEY = "userscript-logger-last-log";
 
 type SerializedLogEntry = Omit<LogEntry, "timestamp"> & { timestamp: string };
@@ -33,6 +36,7 @@ class ControlPanel {
 	private terminalEid: string | null = null;
 	private eidRow: HTMLDivElement | null = null;
 	private toggleButton: HTMLButtonElement | null = null;
+	private initPromise: Promise<boolean> | null = null;
 
 	setTerminalEid(eid: string): void {
 		this.terminalEid = eid;
@@ -70,7 +74,76 @@ class ControlPanel {
 		}
 	}
 
+	private removeDuplicatePanels(): void {
+		const panels = document.querySelectorAll(`#${PANEL_WRAPPER_ID}`);
+		for (let i = 1; i < panels.length; i++) {
+			panels[i]?.remove();
+		}
+	}
+
+	private bindExistingPanel(wrapper: HTMLElement): void {
+		this.container =
+			wrapper.querySelector<HTMLDivElement>("#userscript-logger") ?? null;
+		this.toggleButton =
+			wrapper.querySelector<HTMLButtonElement>("[data-preban-toggle]") ?? null;
+		this.eidRow =
+			wrapper.querySelector<HTMLDivElement>("[data-preban-eid-row]") ?? null;
+	}
+
+	private deserializeLogs(stored: SerializedLogEntry[]): LogEntry[] {
+		return stored.map((log) => ({
+			...log,
+			timestamp: new Date(log.timestamp),
+		}));
+	}
+
+	private serializeLogs(): SerializedLogEntry[] {
+		return this.logs.map((log) => ({
+			...log,
+			timestamp: log.timestamp.toISOString(),
+		}));
+	}
+
+	private async loadStoredLogs(): Promise<void> {
+		const stored = await gmGetValue<SerializedLogEntry[]>(LOGS_KEY, []);
+		if (stored.length > 0) {
+			this.logs = this.deserializeLogs(stored);
+			return;
+		}
+		const lastLog = await gmGetValue<SerializedLogEntry | undefined>(
+			LAST_LOG_KEY,
+			undefined,
+		);
+		if (lastLog) {
+			this.logs = this.deserializeLogs([lastLog]);
+			await gmDeleteValue(LAST_LOG_KEY);
+		}
+	}
+
+	private persistLogs(): void {
+		void gmSetValue(LOGS_KEY, this.serializeLogs());
+	}
+
 	async init(options?: ControlPanelInitOptions): Promise<boolean> {
+		if (this.initPromise) {
+			return this.initPromise;
+		}
+		this.initPromise = this.initPanel(options);
+		return this.initPromise;
+	}
+
+	private async initPanel(options?: ControlPanelInitOptions): Promise<boolean> {
+		this.removeDuplicatePanels();
+
+		const existing = document.getElementById(PANEL_WRAPPER_ID);
+		if (existing) {
+			this.bindExistingPanel(existing);
+			await this.loadStoredLogs();
+			this.enabled = await gmGetValue(ENABLED_KEY, true);
+			this.updateToggleButton();
+			this.render();
+			return false;
+		}
 		if (this.container) {
 			return false;
 		}
@@ -97,13 +170,14 @@ class ControlPanel {
 			}),
 		]);
 		this.enabled = enabled;
-
-		if (lastLog) {
-			this.logs = [{ ...lastLog, timestamp: new Date(lastLog.timestamp) }];
+		await this.loadStoredLogs();
+		if (this.logs.length === 0 && lastLog) {
+			this.logs = this.deserializeLogs([lastLog]);
 			await gmDeleteValue(LAST_LOG_KEY);
 		}
 
 		const wrapper = document.createElement("div");
+		wrapper.id = PANEL_WRAPPER_ID;
 		const savedPosition = saved
 			? {
 					x: Math.max(0, Math.min(saved.x, window.innerWidth - 280)),
@@ -166,6 +240,7 @@ class ControlPanel {
 		});
 
 		const toggleButton = document.createElement("button");
+		toggleButton.dataset.prebanToggle = "1";
 		this.toggleButton = toggleButton;
 		toggleButton.style.cssText = `
 			color: #fff;
@@ -215,6 +290,7 @@ class ControlPanel {
 		header.appendChild(controls);
 
 		const metaRow = document.createElement("div");
+		metaRow.dataset.prebanEidRow = "1";
 		metaRow.style.cssText =
 			"padding: 0 10px 6px; font-size: 9px; color: #9ca3af; letter-spacing: 0.3px;";
 		const versionLabel = options?.scriptVersion
@@ -290,6 +366,7 @@ class ControlPanel {
 		const buttonBar = document.createElement("div");
 		buttonBar.style.cssText = `
 			display: flex;
+			flex-wrap: wrap;
 			gap: 6px;
 			background: #1a1a2e;
 			border-radius: 0 0 8px 8px;
@@ -372,25 +449,20 @@ class ControlPanel {
 				}),
 			);
 		}
-		buttonBar.appendChild(
-			createNavButton("マイページ", "#60a5fa", true, () => {
-				window.location.assign("https://p-bandai.jp/mypage/");
-			}),
-		);
-		buttonBar.appendChild(
-			createNavButton("ログイン", "#4ade80", true, () => {
-				window.location.assign("https://p-bandai.jp/login/");
-			}),
-		);
-		buttonBar.appendChild(
-			createNavButton("ログアウト", "#f87171", true, () => {
-				window.location.assign("https://p-bandai.jp/logout/");
-			}),
-		);
-		wrapper.appendChild(buttonBar);
+		if (options?.onLotteryStart) {
+			buttonBar.appendChild(
+				createNavButton("抽選応募", "#fbbf24", true, () => {
+					void options.onLotteryStart?.();
+				}),
+			);
+		}
+		if (buttonBar.childElementCount > 0) {
+			wrapper.appendChild(buttonBar);
+		}
 
 		const mountTarget = document.body ?? document.documentElement;
 		mountTarget.appendChild(wrapper);
+		this.removeDuplicatePanels();
 		this.render();
 		return !!lastLog;
 	}
@@ -446,14 +518,7 @@ class ControlPanel {
 	}
 
 	async saveLastLog(): Promise<void> {
-		const last = this.logs[this.logs.length - 1];
-		if (!last) {
-			return;
-		}
-		await gmSetValue(LAST_LOG_KEY, {
-			...last,
-			timestamp: last.timestamp.toISOString(),
-		} satisfies SerializedLogEntry);
+		this.persistLogs();
 	}
 
 	log(message: string, level: LogLevel = "info"): void {
@@ -468,6 +533,7 @@ class ControlPanel {
 		}
 
 		this.render();
+		this.persistLogs();
 	}
 
 	info(message: string): void {

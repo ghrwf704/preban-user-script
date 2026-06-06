@@ -9,9 +9,11 @@ import { isOnOfflineErrorPage, navigateReplace } from "../../utils/network";
 import { randomInt, waitRandom } from "../../utils/time";
 import {
 	handlePrebanStatus,
+	isLotteryFlowPath,
 	navigateToItemUrl,
 	navigateToLogout,
 	PREBAN_LOGIN_URL,
+	resolveItemUrl,
 } from "../helpers";
 import {
 	clearLoginSubmitted,
@@ -19,16 +21,17 @@ import {
 	isLoginFailureAfterSubmit,
 	markLoginSubmitted,
 } from "../login-attempt";
+import { isLotteryBatchActive, stopLotteryBatch } from "../lottery-batch";
 import type { PrebanContext } from "../main";
 import {
 	isProfileFetchBatchActive,
 	stopProfileFetchBatch,
 } from "../profile-fetch-batch";
-import { markPendingProfileSync } from "../profile-sync";
 import {
-	shouldNavigateToMydataAfterLogin,
-	shouldSyncProfileFromSite,
-} from "../task-mode";
+	clearPendingProfileSync,
+	markPendingProfileSync,
+} from "../profile-sync";
+import { isLotteryTask, shouldNavigateToMydataAfterLogin } from "../task-mode";
 import { navigateToMydata } from "./mydata";
 
 const SELECTORS = {
@@ -118,8 +121,12 @@ async function handleLoginFailure(
 export async function handlePrebanLogin(ctx: PrebanContext): Promise<void> {
 	controlPanel.info("プレバン ログイン処理を開始します");
 	const batchActive = await isProfileFetchBatchActive();
+	const lotteryBatchActive = await isLotteryBatchActive();
+	if (lotteryBatchActive) {
+		await clearPendingProfileSync();
+	}
 	controlPanel.info(
-		`[診断] login origin=${window.location.origin} loggedIn=${!!document.querySelector(".status-login")} batchActive=${batchActive}`,
+		`[診断] login origin=${window.location.origin} loggedIn=${!!document.querySelector(".status-login")} batchActive=${batchActive} lotteryBatch=${lotteryBatchActive}`,
 	);
 	const existing = await ctx.backend.getStoredAccount();
 	const account = existing ?? (await ctx.backend.tryAcquireAccount());
@@ -128,6 +135,10 @@ export async function handlePrebanLogin(ctx: PrebanContext): Promise<void> {
 			await stopProfileFetchBatch();
 			await controlPanel.setEnabled(false);
 			controlPanel.success("対象アカウントをすべて処理しました（取得終了）");
+		} else if (lotteryBatchActive) {
+			await stopLotteryBatch();
+			await controlPanel.setEnabled(false);
+			controlPanel.success("抽選応募: 対象アカウントをすべて処理しました");
 		} else {
 			controlPanel.warn("対象アカウントが取得できませんでした");
 		}
@@ -137,17 +148,19 @@ export async function handlePrebanLogin(ctx: PrebanContext): Promise<void> {
 	if (document.querySelector(".status-login")) {
 		clearLoginSubmitted();
 		controlPanel.info("ログイン済み");
-		const wantProfileSync =
-			shouldNavigateToMydataAfterLogin(ctx.env) ||
-			shouldSyncProfileFromSite(ctx.env) ||
-			batchActive;
-		if (wantProfileSync) {
-			await markPendingProfileSync();
-			await navigateToMydata();
+		const itemUrl = resolveItemUrl(ctx.env);
+		if (
+			itemUrl &&
+			(lotteryBatchActive || isLotteryTask(ctx.env)) &&
+			!isLotteryFlowPath(window.location.pathname)
+		) {
+			controlPanel.info(`ログイン済み → 商品ページへ: ${itemUrl}`);
+			await navigateToItemUrl(itemUrl);
 			return;
 		}
-		if (ctx.env.VITE_ITEM_URL) {
-			await navigateToItemUrl(ctx.env.VITE_ITEM_URL);
+		if (batchActive || shouldNavigateToMydataAfterLogin(ctx.env)) {
+			await markPendingProfileSync();
+			await navigateToMydata();
 		}
 		return;
 	}
@@ -194,7 +207,11 @@ export async function handlePrebanLogin(ctx: PrebanContext): Promise<void> {
 	fillInputElement(emailInput, account.email);
 	fillInputElement(passwordInput, account.password);
 
-	if (shouldSyncProfileFromSite(ctx.env) || batchActive) {
+	if (
+		!lotteryBatchActive &&
+		!isLotteryTask(ctx.env) &&
+		(batchActive || shouldNavigateToMydataAfterLogin(ctx.env))
+	) {
 		await markPendingProfileSync();
 	}
 

@@ -8,7 +8,7 @@
 - プレバンへのログイン補助
 - `/mydata/` から登録情報を取得してシートへ同期
 - 抽選商品ページへの遷移と応募フロー補助
-- 画面上の操作パネル（ON/OFF、登録情報取得、ログイン、ログアウト）
+- 画面上の操作パネル（ON/OFF、登録情報取得、抽選応募）
 
 ## 設定
 
@@ -20,13 +20,13 @@ VITE_GAS_URL=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
 VITE_TERMINAL_EID=RFCY2050DNN
 VITE_LOGIN_PASSWORD_FALLBACK=your-password
 VITE_PREBAN_TASK=profile
-# VITE_ITEM_URL=https://p-bandai.jp/item/item-1000250967/
+VITE_ITEM_NO=1000250967
 ```
 
 `VITE_PREBAN_TASK`:
 
 - `profile`: 登録情報取得・確認
-- `lottery`: 登録情報同期後に抽選応募
+- `lottery`: ログイン後に抽選応募（登録情報取得はしない）
 - `mixed`: 抽選優先、必要時に登録情報へ
 
 ## 開発コマンド

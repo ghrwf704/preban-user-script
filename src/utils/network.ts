@@ -17,7 +17,6 @@ export const NAVIGATION_SLOW_MS = 5_000;
 const MAX_NAVIGATION_RETRIES = 2;
 
 const PENDING_NAV_KEY = "preban_pending_navigation";
-const SLOW_LOAD_RETRY_KEY = "preban_slow_load_retries";
 
 type PendingNavigation = {
 	targetUrl: string;
@@ -41,22 +40,6 @@ function navigationTargetMatches(current: string, target: string): boolean {
 	} catch {
 		return current.startsWith(target) || target.startsWith(current);
 	}
-}
-
-function getNavigationDurationMs(): number | null {
-	const entry = performance.getEntriesByType("navigation")[0] as
-		| PerformanceNavigationTiming
-		| undefined;
-	if (!entry) {
-		return null;
-	}
-	if (entry.loadEventEnd > 0) {
-		return entry.loadEventEnd - entry.startTime;
-	}
-	if (entry.domContentLoadedEventEnd > 0) {
-		return entry.domContentLoadedEventEnd - entry.startTime;
-	}
-	return performance.now() - entry.startTime;
 }
 
 async function waitForNavigationTarget(
@@ -119,7 +102,7 @@ export async function navigateReplace(url: string): Promise<boolean> {
 	return false;
 }
 
-/** 到着後の遅い読み込みを reload。true なら呼び出し元は return */
+/** 未完了の画面遷移を再試行。true なら呼び出し元は return */
 export async function handleNavigationRecovery(): Promise<boolean> {
 	if (isBrowserOfflinePage()) {
 		return false;
@@ -135,9 +118,7 @@ export async function handleNavigationRecovery(): Promise<boolean> {
 		!navigationTargetMatches(window.location.href, pending.targetUrl)
 	) {
 		const ok = await navigateReplace(pending.targetUrl);
-		if (!ok) {
-			return true;
-		}
+		return !ok;
 	}
 
 	if (
@@ -147,27 +128,7 @@ export async function handleNavigationRecovery(): Promise<boolean> {
 		await gmDeleteValue(PENDING_NAV_KEY);
 	}
 
-	const duration = getNavigationDurationMs();
-	if (duration === null || duration < NAVIGATION_SLOW_MS) {
-		await gmDeleteValue(SLOW_LOAD_RETRY_KEY);
-		return false;
-	}
-
-	const retries = await gmGetValue(SLOW_LOAD_RETRY_KEY, 0);
-	if (retries >= MAX_NAVIGATION_RETRIES) {
-		await gmDeleteValue(SLOW_LOAD_RETRY_KEY);
-		controlPanel.warn(
-			`画面読み込みが遅い (${Math.round(duration)}ms) がリトライ上限のため続行`,
-		);
-		return false;
-	}
-
-	controlPanel.warn(
-		`画面読み込みが遅い (${Math.round(duration)}ms)。リロード (${retries + 1}/${MAX_NAVIGATION_RETRIES})`,
-	);
-	await gmSetValue(SLOW_LOAD_RETRY_KEY, retries + 1);
-	window.location.reload();
-	return true;
+	return false;
 }
 
 /** Edge 等の「接続されていません」エラー画面か */
@@ -177,6 +138,26 @@ export function isOnOfflineErrorPage(): boolean {
 
 export function isBrowserOfflinePage(): boolean {
 	return isOnOfflineErrorPage() || !navigator.onLine;
+}
+
+/** オフライン画面から戻る先。エラー画面の href は使わない */
+export async function resolveOfflineRecoveryUrl(
+	fallbackUrl: string,
+): Promise<string> {
+	const pending = await gmGetValue<PendingNavigation | undefined>(
+		PENDING_NAV_KEY,
+		undefined,
+	);
+	if (pending?.targetUrl && !pending.targetUrl.startsWith("chrome-error:")) {
+		return pending.targetUrl;
+	}
+	if (
+		!isOnOfflineErrorPage() &&
+		window.location.hostname.includes("p-bandai.jp")
+	) {
+		return window.location.href;
+	}
+	return fallbackUrl;
 }
 
 export async function waitForNetworkOnline(

@@ -6,11 +6,20 @@ import {
 	isBrowserOfflinePage,
 	navigateReplace,
 	navigateWhenOnline,
+	resolveOfflineRecoveryUrl,
 	waitForNetworkOnline,
 } from "../utils/network";
 import { SCRIPT_VERSION } from "../version";
 import { PrebanGasBackend } from "./gas-backend";
-import { navigateToItemUrl, PREBAN_LOGIN_URL } from "./helpers";
+import {
+	isConfirmLotteryPath,
+	isLotteryFlowPath,
+	navigateToItemUrl,
+	PREBAN_LOGIN_URL,
+	resolveItemUrl,
+	shouldRedirectToItemPage,
+} from "./helpers";
+import { isLotteryBatchActive, startLotteryFlow } from "./lottery-batch";
 import {
 	isProfileFetchBatchActive,
 	startProfileFetchBatch,
@@ -50,11 +59,14 @@ const PREBAN_DYNAMIC: { pattern: RegExp; handler: RouteHandler }[] = [
 	{ pattern: /^\/mydata_check\/?/, handler: handlePrebanMydata },
 	{ pattern: /^\/mychg_pre\/mydata\/?/, handler: handlePrebanMydata },
 	{ pattern: /^\/item\//, handler: handlePrebanItem },
+	{ pattern: /^\/campaign_conf/, handler: handlePrebanConfirm },
 	{ pattern: /^\/campaign\//, handler: handlePrebanCampaign },
-	{ pattern: /^\/campaign_conf_lot\/?/, handler: handlePrebanConfirm },
 ];
 
 function findHandler(path: string): RouteHandler | undefined {
+	if (isConfirmLotteryPath(path)) {
+		return handlePrebanConfirm;
+	}
 	return (
 		PREBAN_ROUTES[path] ??
 		PREBAN_DYNAMIC.find((r) => r.pattern.test(path))?.handler
@@ -69,30 +81,18 @@ function isLogoutPath(path: string): boolean {
 	return path === "/logout" || path === "/logout/" || /\/logout\/?$/.test(path);
 }
 
-function shouldRedirectToItem(
+function shouldRedirectToMydata(
 	path: string,
 	env: GasEnv,
-	batchActive: boolean,
+	lotteryActive: boolean,
 ): boolean {
-	if (batchActive || !isLotteryTask(env)) {
+	if (lotteryActive) {
 		return false;
 	}
-	if (
-		path.startsWith("/item/") ||
-		path.startsWith("/campaign") ||
-		path.startsWith("/mydata") ||
-		path.startsWith("/mydata_check") ||
-		path.startsWith("/mychg_pre") ||
-		isLogoutPath(path) ||
-		path === "/login/"
-	) {
-		return false;
-	}
-	return true;
-}
-
-function shouldRedirectToMydata(path: string, env: GasEnv): boolean {
 	if (!shouldNavigateToMydataAfterLogin(env)) {
+		return false;
+	}
+	if (isLotteryFlowPath(path)) {
 		return false;
 	}
 	if (
@@ -122,6 +122,9 @@ export async function prebanMain(): Promise<void> {
 			prebanTask: getPrebanTask(env),
 			scriptVersion: SCRIPT_VERSION,
 			onProfileFetch: startProfileFetchBatch,
+			onLotteryStart: resolveItemUrl(env)
+				? () => startLotteryFlow(env)
+				: undefined,
 		});
 		controlPanel.updateTerminalEid(terminalEid, SCRIPT_VERSION);
 		controlPanel.info(`スクリプト v${SCRIPT_VERSION}`);
@@ -135,9 +138,8 @@ export async function prebanMain(): Promise<void> {
 				"オフライン画面を検知しました。ネットワーク復帰後に再読み込みします",
 			);
 			if (await waitForNetworkOnline()) {
-				const returnUrl = /\/login\/?$/.test(window.location.pathname)
-					? PREBAN_LOGIN_URL
-					: window.location.href;
+				const returnUrl = await resolveOfflineRecoveryUrl(PREBAN_LOGIN_URL);
+				controlPanel.info(`オフライン復帰後の遷移先: ${returnUrl}`);
 				await navigateReplace(returnUrl);
 			}
 			return;
@@ -147,8 +149,8 @@ export async function prebanMain(): Promise<void> {
 			controlPanel.warn("自動処理が無効になっています");
 			return;
 		}
-		if (isLotteryTask(env) && !env.VITE_ITEM_URL) {
-			controlPanel.error("VITE_ITEM_URL が未設定です");
+		if (isLotteryTask(env) && !resolveItemUrl(env)) {
+			controlPanel.error("VITE_ITEM_NO が未設定です");
 			return;
 		}
 
@@ -161,14 +163,13 @@ export async function prebanMain(): Promise<void> {
 			return;
 		}
 
-		const storedForCard = await backend.getStoredAccount();
-		if (storedForCard && isLotteryTask(env) && hasCardEntryForm()) {
-			controlPanel.info("プレバン上のクレカ入力を検出");
-			await handlePrebanPayment(ctx);
-			return;
-		}
-
 		const path = window.location.pathname;
+		const lotteryBatchActive = await isLotteryBatchActive();
+		const pendingSync = await isPendingProfileSync();
+		const profileBatchActive = await isProfileFetchBatchActive();
+		const itemUrl = resolveItemUrl(env);
+		const storedAccountEarly = await backend.getStoredAccount();
+
 		const handler = findHandler(path);
 		if (handler) {
 			controlPanel.info(`プレバンルート: ${path}`);
@@ -176,30 +177,51 @@ export async function prebanMain(): Promise<void> {
 			return;
 		}
 
-		const storedAccount = await backend.getStoredAccount();
-		const pendingSync = await isPendingProfileSync();
-		const batchActive = await isProfileFetchBatchActive();
+		if (
+			storedAccountEarly &&
+			(isLotteryTask(env) || lotteryBatchActive) &&
+			path.startsWith("/campaign_conf") &&
+			hasCardEntryForm()
+		) {
+			controlPanel.info("応募確認画面のクレカ入力を検出");
+			await handlePrebanPayment(ctx);
+			return;
+		}
+
+		const storedAccount =
+			storedAccountEarly ?? (await backend.getStoredAccount());
+		const batchActive = profileBatchActive;
 
 		if (
 			storedAccount &&
+			!isLotteryTask(env) &&
+			!lotteryBatchActive &&
 			(pendingSync || batchActive) &&
+			!isLotteryFlowPath(path) &&
 			!path.startsWith("/mydata") &&
 			!path.startsWith("/mydata_check") &&
 			!path.startsWith("/mychg_pre")
 		) {
+			controlPanel.warn(`登録情報同期のためリダイレクト (${path})`);
 			await navigateWhenOnline("https://p-bandai.jp/mydata/");
 			return;
 		}
-		if (storedAccount && shouldRedirectToMydata(path, env)) {
+		const lotteryActive = isLotteryTask(env) || lotteryBatchActive;
+		if (storedAccount && shouldRedirectToMydata(path, env, lotteryActive)) {
+			controlPanel.warn(`登録情報へリダイレクト (${path})`);
 			await navigateWhenOnline("https://p-bandai.jp/mydata/");
 			return;
 		}
 		if (
 			storedAccount &&
-			shouldRedirectToItem(path, env, batchActive) &&
-			env.VITE_ITEM_URL
+			itemUrl &&
+			shouldRedirectToItemPage(path, lotteryBatchActive, isLotteryTask(env), {
+				pendingSync,
+				profileBatchActive: batchActive,
+			})
 		) {
-			await navigateToItemUrl(env.VITE_ITEM_URL);
+			controlPanel.info(`迷子復帰: 商品ページへ遷移 ${itemUrl}`);
+			await navigateToItemUrl(itemUrl);
 			return;
 		}
 

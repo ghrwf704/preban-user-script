@@ -1,6 +1,7 @@
 import type { GasEnv } from "../../env";
 import { controlPanel } from "../../utils/control-panel";
-import { fillInputElement, humanClick } from "../../utils/dom";
+import { fillInputElement, humanClick, humanScroll } from "../../utils/dom";
+import { randomInt, waitRandom } from "../../utils/time";
 import type { PrebanGasBackend } from "../gas-backend";
 import { handlePrebanStatus } from "../helpers";
 
@@ -162,16 +163,9 @@ function setFieldValue(
 	fillInputElement(el, value);
 }
 
+/** 実際のカード番号入力欄があるときだけ true（文言だけでは判定しない） */
 export function hasCardEntryForm(): boolean {
-	if (queryVisibleInput(CARD_NUMBER_SELECTORS)) {
-		return true;
-	}
-	const text = document.body.innerText;
-	return (
-		text.includes("カード番号") ||
-		text.includes("クレジットカード") ||
-		text.includes("セキュリティコード")
-	);
+	return queryVisibleInput(CARD_NUMBER_SELECTORS) !== null;
 }
 
 export function fillCardForm(options: {
@@ -209,10 +203,59 @@ export function fillCardForm(options: {
 	return true;
 }
 
+function isRegisterButton(el: HTMLElement): boolean {
+	const text = elementText(el);
+	return (
+		el.id === "btnSubmit" ||
+		text.includes("登録") ||
+		text.includes("申し込む") ||
+		text.includes("確定")
+	);
+}
+
+export function findRegisterButton(): HTMLElement | null {
+	const candidates = [
+		document.querySelector<HTMLElement>("#btnSubmit"),
+		document.querySelector<HTMLElement>('input[type="submit"][value*="登録"]'),
+		findClickableByText("登録"),
+		findClickableByTexts(["申し込む", "確定"]),
+		...Array.from(
+			document.querySelectorAll<HTMLElement>('button[type="submit"]'),
+		),
+	].filter(
+		(el): el is HTMLElement =>
+			el !== null && isVisible(el) && isRegisterButton(el),
+	);
+	return candidates[0] ?? null;
+}
+
+/** UWSC の 文字列クリック("登録",5) 相当: 見つかるまで下へスクロール */
+export async function scrollToRegisterButton(
+	maxSteps = 8,
+): Promise<HTMLElement | null> {
+	for (let step = 0; step < maxSteps; step++) {
+		const btn = findRegisterButton();
+		if (btn) {
+			if (step > 0) {
+				controlPanel.info(`登録ボタンを検出 (${step}回スクロール後)`);
+			}
+			return btn;
+		}
+		const remaining =
+			document.documentElement.scrollHeight -
+			window.scrollY -
+			window.innerHeight;
+		if (remaining <= 20) {
+			break;
+		}
+		await humanScroll(window, randomInt(250, 450));
+		await waitRandom(300, 700);
+	}
+	return findRegisterButton();
+}
+
 export async function clickRegisterButton(): Promise<boolean> {
-	const btn =
-		document.querySelector<HTMLElement>("#btnSubmit") ??
-		findClickableByTexts(["登録", "申し込む", "確定"]);
+	const btn = (await scrollToRegisterButton()) ?? findRegisterButton();
 	if (!btn) {
 		return false;
 	}

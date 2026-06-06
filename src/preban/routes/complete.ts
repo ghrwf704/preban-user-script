@@ -18,6 +18,6 @@ export async function handlePrebanComplete(ctx: PrebanContext): Promise<void> {
 	}
 	await humanScroll(window, randomInt(200, 500));
 	await ctx.backend.reportComplete(account.email);
-	controlPanel.success(`応募受付完了: ${account.email}`);
+	controlPanel.success(`応募受付完了: ${account.email}（次アカウントへ継続）`);
 	await navigateToLogout();
 }

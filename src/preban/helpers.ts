@@ -5,6 +5,27 @@ import type { PrebanGasBackend } from "./gas-backend";
 
 export const PREBAN_LOGIN_URL = "https://p-bandai.jp/login/";
 export const PREBAN_LOGOUT_URL = "https://p-bandai.jp/logout/";
+const ITEM_PAGE_BASE = "https://p-bandai.jp/item/item-";
+
+function parseItemNo(raw: string): string {
+	const trimmed = raw.trim();
+	const fromPath = trimmed.match(/item-(\d+)/i);
+	if (fromPath) {
+		return fromPath[1];
+	}
+	const digits = trimmed.replace(/\D/g, "");
+	return digits;
+}
+
+/** VITE_ITEM_NO から商品ページ URL を組み立てる。未設定時は VITE_ITEM_URL にフォールバック */
+export function resolveItemUrl(env: GasEnv): string | undefined {
+	const itemNo = env.VITE_ITEM_NO ? parseItemNo(env.VITE_ITEM_NO) : "";
+	if (itemNo) {
+		return `${ITEM_PAGE_BASE}${itemNo}/`;
+	}
+	const legacy = env.VITE_ITEM_URL?.trim();
+	return legacy || undefined;
+}
 
 const STATUS_RULES = [
 	{ includes: "応募完了", label: "登録済み", success: true },
@@ -99,4 +120,49 @@ export async function navigateToLogin(): Promise<void> {
 
 export async function navigateToItemUrl(itemUrl: string): Promise<void> {
 	await navigateWhenOnline(itemUrl);
+}
+
+export function isLotteryFlowPath(path: string): boolean {
+	return (
+		path.startsWith("/item/") ||
+		path.startsWith("/campaign") ||
+		path.includes("campaign_conf") ||
+		path.includes("conf_lot")
+	);
+}
+
+export function isConfirmLotteryPath(path: string): boolean {
+	return path.includes("campaign_conf") || path.includes("conf_lot");
+}
+
+export function shouldRedirectToItemPage(
+	path: string,
+	lotteryBatchActive: boolean,
+	lotteryTask: boolean,
+	options?: { pendingSync?: boolean; profileBatchActive?: boolean },
+): boolean {
+	if (!lotteryBatchActive && !lotteryTask) {
+		return false;
+	}
+	// 抽選応募中は登録情報同期より商品ページを優先
+	if (options?.profileBatchActive && !lotteryBatchActive) {
+		return false;
+	}
+	if (options?.pendingSync && !lotteryBatchActive && !lotteryTask) {
+		return false;
+	}
+	if (isLotteryFlowPath(path)) {
+		return false;
+	}
+	if (
+		path.startsWith("/mydata") ||
+		path.startsWith("/mydata_check") ||
+		path.startsWith("/mychg_pre") ||
+		path === "/login/" ||
+		path === "/logout" ||
+		path === "/logout/"
+	) {
+		return false;
+	}
+	return true;
 }

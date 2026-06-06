@@ -19,8 +19,3 @@ export function isLotteryTask(env: GasEnv): boolean {
 export function shouldNavigateToMydataAfterLogin(env: GasEnv): boolean {
 	return getPrebanTask(env) === "profile";
 }
-
-export function shouldSyncProfileFromSite(env: GasEnv): boolean {
-	const task = getPrebanTask(env);
-	return task === "lottery" || task === "mixed";
-}
