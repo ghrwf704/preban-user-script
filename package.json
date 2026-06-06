@@ -1,0 +1,26 @@
+{
+	"name": "preban-user-script",
+	"private": true,
+	"version": "0.6.19",
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "tsc && vite build",
+		"preview": "vite preview",
+		"check": "biome check .",
+		"fix": "biome check --write --unsafe .",
+		"typecheck": "tsc --noEmit",
+		"bumpp": "bumpp -y"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.3.14",
+		"@commitlint/cli": "^20.4.1",
+		"@commitlint/config-conventional": "^20.4.1",
+		"bumpp": "^10.4.1",
+		"lefthook": "^2.1.0",
+		"typescript": "^5.9.3",
+		"valibot": "^1.2.0",
+		"vite": "^7.3.1",
+		"vite-plugin-monkey": "^7.1.9"
+	}
+}

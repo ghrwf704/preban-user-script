@@ -1,0 +1,24 @@
+[settings]
+experimental = true
+
+[hooks]
+postinstall = "pnpm i"
+
+[tasks.dev]
+description = "開発サーバーを起動する"
+run = "pnpm run dev"
+
+[tasks.build]
+description = "プロジェクトをビルドする"
+run = "pnpm run build"
+
+[tasks.format]
+description = "コードの整形と型チェックを実行する"
+run = ["pnpm run fix", "pnpm run typecheck"]
+
+[tasks.bumpp]
+description = "バージョン更新"
+run = "pnpm run bumpp"
+
+[tools]
+pnpm = "10.29.3"
